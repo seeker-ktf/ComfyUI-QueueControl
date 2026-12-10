@@ -37,6 +37,14 @@ def is_paused():
         return _paused
 
 
+def _notify_queue(pq):
+    """Wake both legacy Condition waiters and newer on_change event-loop workers."""
+    pq.not_empty.notify()
+    on_change = getattr(pq, "on_change", None)
+    if on_change is not None:
+        on_change()
+
+
 def set_paused(value: bool):
     global _paused
     with _pause_lock:
@@ -44,7 +52,7 @@ def set_paused(value: bool):
     try:
         pq = PromptServer.instance.prompt_queue
         with pq.not_empty:
-            pq.not_empty.notify()
+            _notify_queue(pq)
     except Exception as e:
         logging.warning(f"{LOG_PREFIX} Could not notify queue: {e}")
     logging.info(f"{LOG_PREFIX} Queue {'PAUSED' if value else 'RESUMED'}")
@@ -120,7 +128,7 @@ def _install_patch():
             with self.mutex:
                 heapq.heappush(self.queue, new_item)
                 self.server.queue_updated()
-                self.not_empty.notify()
+                _notify_queue(self)
 
         pq.get = types.MethodType(_patched_get, pq)
         pq.put = types.MethodType(_patched_put, pq)
@@ -354,7 +362,7 @@ async def _load_queue_from_file(save_path):
 
         with pq.mutex:
             heapq.heappush(pq.queue, queue_item)
-            pq.not_empty.notify()
+            _notify_queue(pq)
 
         loaded += 1
 
@@ -553,7 +561,7 @@ async def qc_set_priority(request):
         pq.queue[target_idx] = (_make_sort_key(new_priority, old_seq),) + target_item[1:]
         heapq.heapify(pq.queue)
         pq.server.queue_updated()
-        pq.not_empty.notify()
+        _notify_queue(pq)
 
     logging.info(f"{LOG_PREFIX} Set {prompt_id[:8]}... to priority {new_priority}")
     return web.json_response({"ok": True, "prompt_id": prompt_id, "priority": new_priority})
